@@ -1,190 +1,285 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   View, 
   Text, 
   TextInput, 
   Alert, 
   StyleSheet, 
-  ScrollView, 
-  FlatList, 
   TouchableOpacity, 
-  Image,
-  ActivityIndicator 
+  ActivityIndicator,
+  StatusBar,
+  Modal,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform
 } from 'react-native';
-import { Picker } from '@react-native-picker/picker';
-import axios from 'axios';
-import { useAuth } from '../context/AuthContext';
-import { API_PLAYLISTS, API_BASE_URL, COLORS, STATUS_CHOICES } from '../constants/Constants';
+import { apiEndpoints } from '../services/api';
+import { COLORS, STATUS_CHOICES } from '../constants/Constants';
 
-const AddMovieScreen = ({ route, navigation }) => {
-  const { playlist } = route.params;
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
-  const [selectedStatus, setSelectedStatus] = useState('to_watch');
-  const [searching, setSearching] = useState(false);
-  const { userToken } = useAuth();
+const EditMovieScreen = ({ route, navigation }) => {
+  const { playlist, movieItem } = route.params;
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [statusModalVisible, setStatusModalVisible] = useState(false);
+  
+  // Form state
+  const [status, setStatus] = useState(movieItem.status);
+  const [personalRating, setPersonalRating] = useState(movieItem.personal_rating || '');
+  const [notes, setNotes] = useState(movieItem.notes || '');
+  const [watchDate, setWatchDate] = useState(movieItem.watch_date || '');
 
-  const authConfig = {
-    headers: {
-      'Authorization': `Bearer ${userToken}`,
-    },
-  };
+  useEffect(() => {
+    // Initialize form with current values
+    setStatus(movieItem.status);
+    setPersonalRating(movieItem.personal_rating || '');
+    setNotes(movieItem.notes || '');
+    setWatchDate(movieItem.watch_date || '');
+  }, [movieItem]);
 
-  const searchMovies = async () => {
-    if (!searchQuery.trim()) {
-      Alert.alert("Error", "Please enter a search term.");
+  const handleSave = async () => {
+    if (!status) {
+      Alert.alert("Error", "Please select a status for the movie.");
       return;
     }
 
-    setSearching(true);
+    setSaving(true);
     try {
-      // Search for movies using TMDB API through your backend
-      const response = await axios.get(
-        `${API_BASE_URL}/api/tmdb/search/?query=${encodeURIComponent(searchQuery)}`,
-        authConfig
-      );
-      setSearchResults(response.data.results || []);
-    } catch (error) {
-      console.error("Search error:", error);
-      Alert.alert("Error", "Could not search for movies. Please check your backend connection.");
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const handleAddMovie = async (tmdbId, movieTitle) => {
-    try {
-      // First, get or create the movie from TMDB
-      const movieResponse = await axios.post(
-        `${API_BASE_URL}/api/movies/get_or_create/`,
-        { tmdb_id: tmdbId },
-        authConfig
+      // Update movie status and additional details
+      await apiEndpoints.playlists.updateMovieStatus(
+        playlist.id, 
+        movieItem.movie.id, 
+        status,
+        {
+          personal_rating: personalRating,
+          notes: notes,
+          watch_date: watchDate
+        }
       );
 
-      const movieId = movieResponse.data.id;
-
-      // Then add to playlist
-      await axios.post(
-        `${API_PLAYLISTS}${playlist.id}/add_movie/`,
-        { 
-          movie_id: movieId,
-          status: selectedStatus
-        },
-        authConfig
-      );
-
-      Alert.alert("Success", `${movieTitle} added to playlist!`);
+      Alert.alert("Success", "Movie updated successfully!");
       navigation.goBack();
     } catch (error) {
-      console.error("Error adding movie:", error);
-      if (error.response?.status === 400) {
-        Alert.alert("Error", "Movie is already in this playlist.");
-      } else {
-        Alert.alert("Error", "Could not add movie to playlist.");
-      }
+      console.error("Error updating movie:", error);
+      Alert.alert("Error", "Could not update movie details.");
+    } finally {
+      setSaving(false);
     }
   };
 
-  const renderSearchResult = ({ item }) => (
-    <TouchableOpacity 
-      style={styles.resultCard}
-      onPress={() => handleAddMovie(item.id, item.title)}
-    >
-      {item.poster_path ? (
-        <Image 
-          source={{ uri: `https://image.tmdb.org/t/p/w200${item.poster_path}` }}
-          style={styles.poster}
-        />
-      ) : (
-        <View style={[styles.poster, styles.noPoster]}>
-          <Text style={styles.noPosterText}>No Image</Text>
-        </View>
-      )}
-      <View style={styles.resultInfo}>
-        <Text style={styles.resultTitle}>{item.title}</Text>
-        <Text style={styles.resultYear}>
-          {item.release_date ? new Date(item.release_date).getFullYear() : 'Unknown year'}
-        </Text>
-        <Text style={styles.resultOverview} numberOfLines={3}>
-          {item.overview || 'No description available.'}
-        </Text>
-        <Text style={styles.addText}>Tap to add →</Text>
-      </View>
-    </TouchableOpacity>
-  );
+  const handleRemove = () => {
+    Alert.alert(
+      "Remove Movie",
+      `Remove "${movieItem.movie.title}" from "${playlist.title}"?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await apiEndpoints.playlists.removeMovie(playlist.id, movieItem.movie.id);
+              Alert.alert("Success", "Movie removed from playlist!");
+              navigation.goBack();
+            } catch (error) {
+              console.error("Error removing movie:", error);
+              Alert.alert("Error", "Could not remove movie from playlist.");
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const getStatusColor = (statusValue) => {
+    switch(statusValue) {
+      case 'watched': return COLORS.SUCCESS_GREEN;
+      case 'watching': return COLORS.STAR_RATING;
+      default: return COLORS.TEXT_MUTED;
+    }
+  };
+
+  const getStatusIcon = (statusValue) => {
+    switch(statusValue) {
+      case 'watched': return '✓';
+      case 'watching': return '▶';
+      default: return '○';
+    }
+  };
+
+  const formatDate = (dateString) => {
+    if (!dateString) return '';
+    try {
+      const date = new Date(dateString);
+      return date.toISOString().split('T')[0]; // YYYY-MM-DD format
+    } catch (error) {
+      return dateString;
+    }
+  };
+
+  React.useLayoutEffect(() => {
+    navigation.setOptions({
+      title: 'Edit Movie',
+      headerStyle: {
+        backgroundColor: COLORS.BACKGROUND_DARK,
+      },
+      headerTintColor: COLORS.TEXT_LIGHT,
+    });
+  }, [navigation]);
 
   return (
-    <View style={styles.container}>
-      <ScrollView>
-        <Text style={styles.header}>Add Movies to "{playlist.title}"</Text>
-        
-        <Text style={styles.label}>Search for Movies*</Text>
-        <View style={styles.searchContainer}>
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Enter movie title..."
-            placeholderTextColor={COLORS.TEXT_MUTED}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            onSubmitEditing={searchMovies}
-          />
+    <KeyboardAvoidingView 
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.BACKGROUND_DARK} />
+      
+      <ScrollView 
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* Movie Header */}
+        <View style={styles.movieHeader}>
+          <Text style={styles.movieTitle}>{movieItem.movie.title}</Text>
+          {movieItem.movie.release_year && (
+            <Text style={styles.movieYear}>{movieItem.movie.release_year}</Text>
+          )}
+        </View>
+
+        {/* Status Section */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Status</Text>
           <TouchableOpacity 
-            style={styles.searchButton} 
-            onPress={searchMovies}
-            disabled={searching}
+            style={styles.statusSelector}
+            onPress={() => setStatusModalVisible(true)}
           >
-            {searching ? (
-              <ActivityIndicator size="small" color={COLORS.TEXT_LIGHT} />
-            ) : (
-              <Text style={styles.searchButtonText}>Search</Text>
-            )}
+            <View style={[styles.statusBadge, { backgroundColor: getStatusColor(status) + '20' }]}>
+              <Text style={[styles.statusBadgeIcon, { color: getStatusColor(status) }]}>
+                {getStatusIcon(status)}
+              </Text>
+              <Text style={[styles.statusBadgeText, { color: getStatusColor(status) }]}>
+                {STATUS_CHOICES.find(s => s.value === status)?.label}
+              </Text>
+            </View>
+            <Text style={styles.changeText}>Change</Text>
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.label}>Default Status for Added Movies</Text>
-        <View style={styles.pickerContainer}>
-          <Picker
-            selectedValue={selectedStatus}
-            onValueChange={(itemValue) => setSelectedStatus(itemValue)}
-            style={styles.picker}
-            dropdownIconColor={COLORS.PRIMARY_ACCENT}
-          >
-            {STATUS_CHOICES.map(choice => (
-              <Picker.Item 
-                key={choice.value} 
-                label={choice.label} 
-                value={choice.value} 
-                color={COLORS.TEXT_LIGHT} 
-              />
-            ))}
-          </Picker>
+        {/* Personal Rating */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Your Rating</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Rate 1-10 (optional)"
+            placeholderTextColor={COLORS.TEXT_MUTED}
+            value={personalRating}
+            onChangeText={setPersonalRating}
+            keyboardType="numeric"
+            maxLength={3}
+          />
+          <Text style={styles.inputHelp}>
+            Enter a rating from 1 to 10
+          </Text>
         </View>
 
-        {searching && (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={COLORS.PRIMARY_ACCENT} />
-            <Text style={styles.searchingText}>Searching TMDB...</Text>
-          </View>
-        )}
+        {/* Watch Date */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Watch Date</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="YYYY-MM-DD (optional)"
+            placeholderTextColor={COLORS.TEXT_MUTED}
+            value={watchDate}
+            onChangeText={setWatchDate}
+          />
+          <Text style={styles.inputHelp}>
+            Date when you watched the movie
+          </Text>
+        </View>
 
-        {searchResults.length > 0 && (
-          <View style={styles.resultsSection}>
-            <Text style={styles.resultsTitle}>Search Results ({searchResults.length} found):</Text>
-            <FlatList
-              data={searchResults}
-              keyExtractor={(item) => item.id.toString()}
-              renderItem={renderSearchResult}
-              scrollEnabled={false}
-              style={styles.resultsList}
-            />
-          </View>
-        )}
+        {/* Notes */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Notes</Text>
+          <TextInput
+            style={[styles.input, styles.textArea]}
+            placeholder="Add your thoughts, review, or notes... (optional)"
+            placeholderTextColor={COLORS.TEXT_MUTED}
+            value={notes}
+            onChangeText={setNotes}
+            multiline
+            numberOfLines={4}
+            textAlignVertical="top"
+          />
+        </View>
 
-        {searchResults.length === 0 && !searching && searchQuery && (
-          <Text style={styles.noResultsText}>No movies found. Try a different search term.</Text>
-        )}
+        {/* Action Buttons */}
+        <View style={styles.actionsSection}>
+          <TouchableOpacity 
+            style={[styles.saveButton, saving && styles.buttonDisabled]}
+            onPress={handleSave}
+            disabled={saving}
+          >
+            {saving ? (
+              <ActivityIndicator size="small" color={COLORS.TEXT_LIGHT} />
+            ) : (
+              <Text style={styles.saveButtonText}>Save Changes</Text>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity 
+            style={styles.removeButton}
+            onPress={handleRemove}
+          >
+            <Text style={styles.removeButtonText}>Remove from Playlist</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
-    </View>
+
+      {/* Status Selection Modal */}
+      <Modal
+        animationType="slide"
+        transparent={true}
+        visible={statusModalVisible}
+        onRequestClose={() => setStatusModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Select Status</Text>
+            <Text style={styles.modalSubtitle}>Update the status for this movie</Text>
+            
+            {STATUS_CHOICES.map((statusChoice) => (
+              <TouchableOpacity
+                key={statusChoice.value}
+                style={[
+                  styles.statusOption,
+                  status === statusChoice.value && styles.statusOptionSelected
+                ]}
+                onPress={() => {
+                  setStatus(statusChoice.value);
+                  setStatusModalVisible(false);
+                }}
+              >
+                <Text style={[styles.statusOptionIcon, { color: getStatusColor(statusChoice.value) }]}>
+                  {getStatusIcon(statusChoice.value)}
+                </Text>
+                <Text style={styles.statusOptionText}>{statusChoice.label}</Text>
+                {status === statusChoice.value && (
+                  <Text style={styles.selectedCheck}>✓</Text>
+                )}
+              </TouchableOpacity>
+            ))}
+
+            <TouchableOpacity 
+              style={styles.modalCancelButton}
+              onPress={() => setStatusModalVisible(false)}
+            >
+              <Text style={styles.modalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </KeyboardAvoidingView>
   );
 };
 
@@ -193,146 +288,194 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.BACKGROUND_DARK,
   },
-  header: {
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 20,
+    paddingBottom: 40,
+  },
+  
+  // Movie Header
+  movieHeader: {
+    alignItems: 'center',
+    marginBottom: 30,
+    paddingVertical: 20,
+    backgroundColor: COLORS.CARD_DARK,
+    borderRadius: 16,
+  },
+  movieTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: COLORS.TEXT_LIGHT,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  movieYear: {
+    fontSize: 16,
+    color: COLORS.TEXT_MUTED,
+  },
+
+  // Sections
+  section: {
+    marginBottom: 24,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.TEXT_LIGHT,
+    marginBottom: 12,
+  },
+
+  // Status Selector
+  statusSelector: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.CARD_DARK,
+    padding: 16,
+    borderRadius: 12,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  statusBadgeIcon: {
+    fontSize: 16,
+    marginRight: 8,
+    fontWeight: 'bold',
+  },
+  statusBadgeText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  changeText: {
+    marginLeft: 'auto',
+    color: COLORS.PRIMARY_ACCENT,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+
+  // Inputs
+  input: {
+    backgroundColor: COLORS.CARD_DARK,
+    color: COLORS.TEXT_LIGHT,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 12,
+    fontSize: 16,
+    borderWidth: 1,
+    borderColor: COLORS.CARD_DARK,
+  },
+  textArea: {
+    height: 120,
+    textAlignVertical: 'top',
+  },
+  inputHelp: {
+    fontSize: 12,
+    color: COLORS.TEXT_MUTED,
+    marginTop: 6,
+    marginLeft: 4,
+  },
+
+  // Actions
+  actionsSection: {
+    marginTop: 20,
+    gap: 12,
+  },
+  saveButton: {
+    backgroundColor: COLORS.PRIMARY_ACCENT,
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  buttonDisabled: {
+    opacity: 0.6,
+  },
+  saveButtonText: {
+    color: COLORS.TEXT_LIGHT,
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+  removeButton: {
+    backgroundColor: COLORS.DELETE_RED + '20',
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.DELETE_RED + '40',
+  },
+  removeButtonText: {
+    color: COLORS.DELETE_RED,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+
+  // Modal
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: COLORS.CARD_DARK,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    paddingBottom: 40,
+  },
+  modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
     color: COLORS.TEXT_LIGHT,
     textAlign: 'center',
-    marginVertical: 15,
-    marginHorizontal: 20,
-  },
-  label: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginTop: 15,
-    marginBottom: 8,
-    marginHorizontal: 20,
-    color: COLORS.TEXT_LIGHT,
-  },
-  searchContainer: {
-    flexDirection: 'row',
-    marginHorizontal: 20,
-    marginBottom: 20,
-  },
-  searchInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: COLORS.PRIMARY_ACCENT + '50',
-    backgroundColor: COLORS.CARD_DARK,
-    padding: 12,
-    borderRadius: 8,
-    fontSize: 16,
-    color: COLORS.TEXT_LIGHT,
-    marginRight: 10,
-  },
-  searchButton: {
-    backgroundColor: COLORS.PRIMARY_ACCENT,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    justifyContent: 'center',
-    minWidth: 80,
-  },
-  searchButtonText: {
-    color: COLORS.TEXT_LIGHT,
-    fontWeight: 'bold',
-    textAlign: 'center',
-  },
-  pickerContainer: {
-    borderWidth: 1,
-    borderColor: COLORS.PRIMARY_ACCENT + '50',
-    backgroundColor: COLORS.CARD_DARK,
-    borderRadius: 8,
-    overflow: 'hidden',
-    marginHorizontal: 20,
-    marginBottom: 20,
-  },
-  picker: {
-    height: 50,
-    color: COLORS.TEXT_LIGHT,
-  },
-  loadingContainer: {
-    alignItems: 'center',
-    marginVertical: 20,
-  },
-  searchingText: {
-    color: COLORS.TEXT_MUTED,
-    marginTop: 10,
-    fontSize: 14,
-  },
-  resultsSection: {
-    marginHorizontal: 20,
-    marginBottom: 20,
-  },
-  resultsTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: COLORS.TEXT_LIGHT,
-    marginBottom: 15,
-  },
-  resultsList: {
-    marginBottom: 20,
-  },
-  resultCard: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.CARD_DARK,
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 12,
-    borderLeftWidth: 3,
-    borderLeftColor: COLORS.PRIMARY_ACCENT,
-  },
-  poster: {
-    width: 60,
-    height: 90,
-    borderRadius: 6,
-    marginRight: 12,
-  },
-  noPoster: {
-    backgroundColor: COLORS.BACKGROUND_DARK,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.TEXT_MUTED,
-  },
-  noPosterText: {
-    color: COLORS.TEXT_MUTED,
-    fontSize: 10,
-    textAlign: 'center',
-  },
-  resultInfo: {
-    flex: 1,
-  },
-  resultTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: COLORS.TEXT_LIGHT,
     marginBottom: 4,
   },
-  resultYear: {
-    fontSize: 14,
-    color: COLORS.PRIMARY_ACCENT,
-    fontWeight: '500',
-    marginBottom: 6,
-  },
-  resultOverview: {
-    fontSize: 12,
+  modalSubtitle: {
+    fontSize: 13,
     color: COLORS.TEXT_MUTED,
-    lineHeight: 16,
-    marginBottom: 8,
-  },
-  addText: {
-    fontSize: 12,
-    color: COLORS.SUCCESS_GREEN,
-    fontWeight: '500',
-    textAlign: 'right',
-  },
-  noResultsText: {
     textAlign: 'center',
+    marginBottom: 20,
+  },
+  statusOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.BACKGROUND_DARK,
+    padding: 16,
+    borderRadius: 12,
+    marginBottom: 10,
+  },
+  statusOptionSelected: {
+    borderWidth: 1,
+    borderColor: COLORS.PRIMARY_ACCENT,
+  },
+  statusOptionIcon: {
+    fontSize: 18,
+    marginRight: 12,
+    fontWeight: 'bold',
+  },
+  statusOptionText: {
+    flex: 1,
+    fontSize: 16,
+    color: COLORS.TEXT_LIGHT,
+  },
+  selectedCheck: {
+    color: COLORS.PRIMARY_ACCENT,
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+  modalCancelButton: {
+    marginTop: 10,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  modalCancelText: {
     color: COLORS.TEXT_MUTED,
-    marginVertical: 20,
-    marginHorizontal: 20,
-    fontSize: 14,
+    fontSize: 16,
+    fontWeight: '600',
   },
 });
 
-export default AddMovieScreen;
+export default EditMovieScreen;

@@ -24,8 +24,7 @@ export const AuthProvider = ({ children }) => {
       try {
         token = await AsyncStorage.getItem('userToken');
         setUserToken(token);
-  // ensure axios has the token for subsequent requests
-  setAuthToken(token);
+        setAuthToken(token);
       } catch (e) {
         console.error("Failed to load token:", e);
       }
@@ -36,13 +35,13 @@ export const AuthProvider = ({ children }) => {
 
   const signIn = async (token) => {
     setUserToken(token);
-  setAuthToken(token);
+    setAuthToken(token);
     await AsyncStorage.setItem('userToken', token);
   };
 
   const signOut = async () => {
     setUserToken(null);
-  setAuthToken(null);
+    setAuthToken(null);
     await AsyncStorage.removeItem('userToken');
   };
 

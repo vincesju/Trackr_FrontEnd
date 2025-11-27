@@ -9,16 +9,15 @@ export const COLORS = {
   SUCCESS_GREEN: '#4CAF50',
 };
 
-// Update with your actual backend URL
-export const API_BASE_URL = 'https://your-cinestack-backend.onrender.com';
-export const API_TOKEN_OBTAIN = `${API_BASE_URL}/api/token/`;
-export const API_REGISTER = `${API_BASE_URL}/api/register/`; // ADD THIS LINE
-export const API_PLAYLISTS = `${API_BASE_URL}/api/playlists/`;
-export const API_MOVIES = `${API_BASE_URL}/api/movies/`;
-export const API_PLAYLIST_ITEMS = `${API_BASE_URL}/api/playlist-items/`;
+export const API_BASE_URL = 'http://127.0.0.1:8000/api';
 
 export const STATUS_CHOICES = [
-  { label: 'To Watch', value: 'to_watch' },
-  { label: 'Watching', value: 'watching' },
-  { label: 'Watched', value: 'watched' },
+  { label: 'To Watch', value: 'to_watch', color: COLORS.TEXT_MUTED },
+  { label: 'Watching', value: 'watching', color: COLORS.STAR_RATING },
+  { label: 'Watched', value: 'watched', color: COLORS.SUCCESS_GREEN },
 ];
+
+export const getStatusByValue = (value) => 
+  STATUS_CHOICES.find(s => s.value === value) || STATUS_CHOICES[0];
+
+export const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
